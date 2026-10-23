@@ -46,6 +46,7 @@ po::variables_map get_input_parameters(int ac, char* av[]){
         ("smearing.sigma_eta,sigma_eta", po::value<double>()->default_value(.6), "length in longitudinal direction over which the energy-momentum of the parton will be scattered.")
         ("smearing.tau0,tau0", po::value<double>()->default_value(.4), "the time where we will intercept AMPT parton evolution and smear parton positions")
         ("smearing.backpropagate", po::value<bool>()->default_value(false), "if true, partons that form after tau0 are free-streamed BACKWARD onto the tau0 surface (energy-conserving, original behaviour); if false they are dropped")
+        ("smearing.milne_momentum", po::value<std::string>()->default_value("grid"), "where p^tau, p^eta are evaluated (hyperbolic only): 'grid' (default; at each grid eta, energy-conserving) or 'parton' (legacy; at the parton eta_s)")
     ;
 
     po::options_description paths("Smearing parton parameters");
@@ -62,8 +63,8 @@ po::variables_map get_input_parameters(int ac, char* av[]){
 
     po::options_description sample_radius("Multiple of the smearing radius over which we will loop. Decrease for faster execution.");
     paths.add_options()
-        ("sample_radius.xy", po::value<double>()->default_value(2.), "Scan size in transverse direction (in multiple of sigma_r)")
-        ("sample_radius.eta,", po::value<double>()->default_value(2.), "Scan size in longitudinal direction (in multiple of sigma_eta)")
+        ("sample_radius.xy", po::value<double>()->default_value(1.), "Scan size in transverse direction (in multiple of 2*sigma_r, the kernel support)")
+        ("sample_radius.eta,", po::value<double>()->default_value(1.), "Scan size in longitudinal direction (in multiple of 2*sigma_eta, the kernel support)")
     ;
     po::options_description coordinates("Coordinates of the grid");
     coordinates.add_options()
@@ -72,7 +73,9 @@ po::variables_map get_input_parameters(int ac, char* av[]){
     po::options_description input_opts("Input options");
     input_opts.add_options()
         ("input.format", po::value<std::string>()->default_value("ampt"),
-            "initial-condition input format: 'ampt' (parton collision history) or 'smash' (OSCAR2013 SMASH_IC particle list)");
+            "initial-condition input format: 'ampt' (parton collision history) or 'smash' (OSCAR2013 SMASH_IC particle list)")
+        ("input.test_particles", po::value<double>()->default_value(1.0),
+            "SMASH test-particle count N_test; T^{mu nu} and all currents are divided by it");
 
     po::options_description output_opts("Output options");
     output_opts.add_options()
@@ -82,6 +85,7 @@ po::variables_map get_input_parameters(int ac, char* av[]){
         ("output.sigma_scan", po::value<std::string>()->default_value(""), "comma-separated sigma list; if set, run eccentricity-ONLY scan (read partons once, loop sigmas, no IC written)")
         ("output.ecc_out", po::value<std::string>()->default_value("ecc_scan.txt"), "output file for the eccentricity scan")
         ("output.ecc_analytic", po::value<bool>()->default_value(false), "if true (with sigma_scan), use the GRID-FREE analytic eccentricity (much faster)")
+        ("output.debug_root", po::value<bool>()->default_value(false), "write debug.root in the working directory")
         ("output.ecc_momentum", po::value<bool>()->default_value(false), "if true, write spatial eps (T^tt & Landau) and momentum anisotropy eps_p (ideal/full, mid/int) at the config sigma");
 
 
@@ -131,6 +135,7 @@ int main(int argc, char** argv){
   genesis_ptr->input_folder_path = vm["paths.input"].as<std::string>() ;
   genesis_ptr->tau0 = vm["smearing.tau0"].as<double>();
   genesis_ptr->backpropagate = vm["smearing.backpropagate"].as<bool>();
+  genesis_ptr->milne_momentum = vm["smearing.milne_momentum"].as<std::string>();
   genesis_ptr->smearing_k = vm["smearing.K"].as<double>();
   genesis_ptr->nx = vm["npoints.x"].as<int>(); 
   genesis_ptr->ny = vm["npoints.y"].as<int>(); 
@@ -144,8 +149,10 @@ int main(int argc, char** argv){
   genesis_ptr->reta = vm["sample_radius.eta"].as<double>();
   genesis_ptr->coordinate_system = vm["coordinates.system"].as<std::string>();
   genesis_ptr->input_format = vm["input.format"].as<std::string>();
+  genesis_ptr->test_particles = vm["input.test_particles"].as<double>();
   genesis_ptr->output_diffusion = vm["output.output_diffusion"].as<bool>();
   genesis_ptr->output_raw_tmunu = vm["output.raw_tmunu"].as<bool>();
+  genesis_ptr->debug_root = vm["output.debug_root"].as<bool>();
   genesis_ptr->energy_density_cutoff = vm["output.energy_density_cutoff"].as<double>();
   // Raw-T^{mu nu} mode keys the cutoff on T^{tau tau} only to drop empty cells; the
   // Landau e/p/pi filtering does not apply, so use a small value (keep every non-empty

@@ -186,8 +186,20 @@ void Hydrodynamizer::diagonalize(){
         Tmixed.Mult(CellEMT, gmunu);
 
         TMatrixDEigen EigenSolver((TMatrixD) Tmixed);
-        double eigenval = EigenSolver.GetEigenValuesRe()[0];
-        double eigenval_im = EigenSolver.GetEigenValuesIm()[0];
+        eigenvectors = EigenSolver.GetEigenVectors();
+        // Landau frame: use the timelike eigenvector, not whichever ROOT lists first
+        int ilandau = 0;
+        double best_norm = 0.;
+        for (int k = 0; k < 4; ++k){
+            if (fabs(EigenSolver.GetEigenValuesIm()[k]) > 1.E-3) continue;
+            TMatrixFColumn uk = TMatrixFColumn(eigenvectors,k);
+            double n2 = pow(uk[0],2) - pow(uk[1],2) - pow(uk[2],2) + gmunu(3,3)*pow(uk[3],2);
+            if (n2 > best_norm){ best_norm = n2; ilandau = k; }
+        }
+        if (best_norm <= 0.) failed_counter++;   // none timelike: fall back to index 0
+
+        double eigenval = EigenSolver.GetEigenValuesRe()[ilandau];
+        double eigenval_im = EigenSolver.GetEigenValuesIm()[ilandau];
 
         //Check if matrix eigenvals are real
         if ( fabs(eigenval_im) > 1.E-3){
@@ -195,9 +207,8 @@ void Hydrodynamizer::diagonalize(){
             std::cout << "[WARNING]: Complex energy density found. Discarding complex part";
         }
 
-        eigenvectors = EigenSolver.GetEigenVectors();
         //TMatrixDRow u = TMatrixDRow(eigenvectors,0);
-        TMatrixFColumn u = TMatrixFColumn(eigenvectors,0);
+        TMatrixFColumn u = TMatrixFColumn(eigenvectors,ilandau);
 
 
         if (u[0] < 0) u *= -1.;

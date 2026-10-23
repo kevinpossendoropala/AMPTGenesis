@@ -85,6 +85,9 @@ public:
     // BACKWARD onto the tau0 surface (energy-conserving; the original behaviour).
     // If false (default), such late-forming partons are dropped from the IC.
     bool backpropagate = false;
+    // Milne p^tau, p^eta taken at each grid eta ("grid", default) or at the parton eta_s ("parton", legacy)
+    std::string milne_momentum = "grid";
+    bool write_debug_root = false;
     ~AMPTSmearer();
 
     void parse_history();
@@ -230,22 +233,30 @@ void AMPTSmearer::parse_history(){
 
     std::string ampt_header = readlines(results_path+"/ampt.dat")[0];
     impact_parameter = atof(split(ampt_header,' ')[3].data());
-    NpartTarg = atof(split(ampt_header,' ')[4].data());
-    NpartProj = atof(split(ampt_header,' ')[5].data());
+    NpartProj = atof(split(ampt_header,' ')[4].data());   // npart1 = projectile
+    NpartTarg = atof(split(ampt_header,' ')[5].data());   // npart2 = target
     Npart = NpartTarg+NpartProj;
-    NpartTargElastic = atof(split(ampt_header,' ')[6].data());
-    NpartProjElastic = atof(split(ampt_header,' ')[8].data());
+    NpartProjElastic = atof(split(ampt_header,' ')[6].data());   // NELP
+    NpartTargElastic = atof(split(ampt_header,' ')[8].data());   // NELT
 
     std::cout << "b = " << impact_parameter << " fm, Npart = " << Npart
-              << " (targ " << NpartTarg << ", proj " << NpartProj << ")" << std::endl;
+              << " (proj " << NpartProj << ", targ " << NpartTarg << ")" << std::endl;
 
     npartons = atoi( split(cols_hist[0],' ')[1].data() );
     ncollisions = (cols_hist.size()-1)/5;
 
     //Parse information of hadron creation
     this->parton_histories.resize(npartons);
+    if ((int)init_parton.size() < npartons+1){
+        std::cerr << "[ERROR]: parton-initial-afterPropagation.dat is shorter than npartons" << std::endl;
+        exit(1);
+    }
     for (int iparton = 1; iparton< npartons+1; ++iparton){
         svec parton_info = split(init_parton[iparton],' ');
+        if (parton_info.size() < 9){
+            std::cerr << "[ERROR]: malformed parton line " << iparton << std::endl;
+            exit(1);
+        }
 
         Vec3 pos({(double) atof(parton_info[5].data()),
                   (double) atof(parton_info[6].data()),
@@ -277,11 +288,22 @@ void AMPTSmearer::parse_history(){
         svec p2_incoming = split(cols_hist[start_entry+2], ' ');
         svec p1_outgoing = split(cols_hist[start_entry+3], ' ');
         svec p2_outgoing = split(cols_hist[start_entry+4], ' ');
+        if (p1_incoming.size() < 9 || p2_incoming.size() < 9
+            || p1_outgoing.size() < 9 || p2_outgoing.size() < 9
+            || iparton1 < 0 || iparton1 >= npartons || iparton2 < 0 || iparton2 >= npartons){
+            std::cerr << "[ERROR]: malformed collision record " << icol << std::endl;
+            exit(1);
+        }
 
-        double col_t = atof(p1_outgoing[8].data());
-        Vec3 col_pos({(double) atof(p1_outgoing[5].data()),
-                      (double) atof(p1_outgoing[6].data()),
-                      (double) atof(p1_outgoing[7].data())});
+        // each partner has its own position (they are separated by the impact parameter)
+        double col_t1 = atof(p1_outgoing[8].data());
+        Vec3 col_pos1({(double) atof(p1_outgoing[5].data()),
+                       (double) atof(p1_outgoing[6].data()),
+                       (double) atof(p1_outgoing[7].data())});
+        double col_t2 = atof(p2_outgoing[8].data());
+        Vec3 col_pos2({(double) atof(p2_outgoing[5].data()),
+                       (double) atof(p2_outgoing[6].data()),
+                       (double) atof(p2_outgoing[7].data())});
 
         Vec3 mom_in1({(double) atof(p1_incoming[1].data()),
                       (double) atof(p1_incoming[2].data()),
@@ -301,13 +323,13 @@ void AMPTSmearer::parse_history(){
         this->parton_histories[iparton1].push_back(PartonCollision(
             atoi(p1_outgoing[0].data()),
             atof(p1_outgoing[4].data()),
-            col_t, col_pos,
+            col_t1, col_pos1,
             mom_in1, mom_out1));
 
         this->parton_histories[iparton2].push_back(PartonCollision(
             atoi(p2_outgoing[0].data()),
             atof(p2_outgoing[4].data()),
-            col_t, col_pos,
+            col_t2, col_pos2,
             mom_in2, mom_out2));
 
         //Check energy and momentum conservation
@@ -401,13 +423,12 @@ PartonThermalized AMPTSmearer::free_streamer(PartonCollision last_collision, dou
     Vec3 p = last_collision.outgoing_mom;
     double mass = last_collision.mass;
 
-    //Compute Lorentz factor
-    double gamma_v = sqrt(p[0]*p[0] + p[1]*p[1] + p[2]*p[2])/mass;
-    double gamma_l = sqrt(1.+gamma_v*gamma_v); // = 1/sqrt(1-v^2)
+    //v = p/E 
+    double energy = sqrt(mass*mass + p[0]*p[0] + p[1]*p[1] + p[2]*p[2]);
 
-    Vec3 vel = Vec3({(double) (p[0]/mass/gamma_l),
-                     (double) (p[1]/mass/gamma_l),
-                     (double) (p[2]/mass/gamma_l)});
+    Vec3 vel = Vec3({(double) (p[0]/energy),
+                     (double) (p[1]/energy),
+                     (double) (p[2]/energy)});
 
     // For ultra-relativistic partons (gamma >> 1) floating-point cancellation in
     // 1 - v^2 makes |v|^2 tip just above 1. Clamp |v|^2 < 1 before the check.
@@ -428,6 +449,10 @@ PartonThermalized AMPTSmearer::free_streamer(PartonCollision last_collision, dou
     double pos_init = x0[2]-vel[2]*t0; //Position back-propagated to t = 0 - This quantity appears many times
                                       //thus we compute it only once here
                      
+    // keep |vz| < 1 so the hyperbolic crossing below stays finite
+    if (vel[2] > 1.0 - 1e-12) vel[2] = 1.0 - 1e-12;
+    if (vel[2] < -1.0 + 1e-12) vel[2] = -1.0 + 1e-12;
+
     //Final time in cartesian coordinates
     double tf;
     if(coordinates == "cartesian"){
@@ -542,7 +567,7 @@ void AMPTSmearer::propagate(double tau_f){
     std::cout << "Back-propagate late partons: " << (backpropagate ? "true" : "false")
               << "  (recovered " << nback << " partons with formation tau > tau0)" << std::endl;
     std::cout << "tau_f = " << tau_f << std::endl;
-    TFile* fdebug = new TFile("debug.root","recreate");
+    TFile* fdebug = write_debug_root ? new TFile("debug.root","recreate") : nullptr;
     TH1D* heta =  new TH1D("heta","Parton dN/deta",100,-5,5);
     TH1D* hY =  new TH1D("hY","Parton dN/deta",100,-5,5);
     TH1D* h_peta =  new TH1D("h_peta","Parton dN/deta",100,-5,5);
@@ -584,8 +609,8 @@ void AMPTSmearer::propagate(double tau_f){
 
 
     }
-    fdebug->Write();
-    fdebug->Close();
+    if (fdebug){ fdebug->Write(); fdebug->Close(); }
+    std::cout << "Energy on the tau0 surface: " << E_kept << " of " << net_p[0] << " GeV" << std::endl;
     // silenced per-event debug maxima:
     // std::cout<<"Largest x = "<< max_x << std::endl;  ... (x,y,eta_s,p,z,px,py,pz)
     return;
@@ -737,21 +762,22 @@ void AMPTSmearer::fill_Tmunu(double sr,double seta){
         } else {
         TParticlePDG* particle = db.GetParticle(parton.pid);
         if (!std::string(particle->ParticleClass()).compare("Quark")) {
-            if (parton.pid == 1) {          // up quark
-                Q = 1. / 3.;
-                Qe = 2. / 3. ;
-                Qs = 0.0;
-            } else if (parton.pid == -1) {  // anti-up quark
-                Q = -1. / 3.;
-                Qe = -2. / 3. ;
-                Qs = 0.0;
-            } else if (parton.pid == 2) {   // down quark
+            // AMPT uses PDG codes: 1 = d, 2 = u
+            if (parton.pid == 1) {          // down quark
                 Q = 1. / 3.;
                 Qe = -1. / 3. ;
                 Qs = 0.0;
-            } else if (parton.pid == -2) {  // anti-down quark
+            } else if (parton.pid == -1) {  // anti-down quark
                 Q = -1. / 3.;
                 Qe = 1. / 3. ;
+                Qs = 0.0;
+            } else if (parton.pid == 2) {   // up quark
+                Q = 1. / 3.;
+                Qe = 2. / 3. ;
+                Qs = 0.0;
+            } else if (parton.pid == -2) {  // anti-up quark
+                Q = -1. / 3.;
+                Qe = -2. / 3. ;
                 Qs = 0.0;
             } else if (parton.pid == 3) {   // strange quark
                 Q = 1. / 3.;
@@ -821,6 +847,32 @@ void AMPTSmearer::fill_Tmunu(double sr,double seta){
         double max_iy = std::min<double>(ceil( (y0+rxy*2.*_sigma_r+Ly/2)/dy ), ny-1);
         double max_ieta = std::min<double>(ceil( (eta0+reta*2.*_sigma_eta+Leta/2)/deta), neta-1);
 
+        // milne_momentum == "grid": p^tau = mT cosh(Y-eta), p^eta = mT sinh(Y-eta)/tau at each grid eta
+        const bool eta_local = (milne_momentum == "grid") && (coordinates == "hyperbolic");
+        std::vector<std::array<double,4>> mom_eta;
+        std::vector<Mat4x4> Tmunu_eta;
+        if (eta_local){
+            int n_loc = (int)max_ieta - (int)min_ieta + 1;
+            if (n_loc > 0){
+                mom_eta.resize(n_loc);
+                Tmunu_eta.resize(n_loc);
+                const double tau_p = (parton.tau > 0.) ? parton.tau : tau0;
+                for (int k=0; k<n_loc; ++k){
+                    double eta_k = ((int)min_ieta + k)*deta - Leta*.5;
+                    double dY    = parton.Y - eta_k;
+                    double ptau_k = parton.mT*std::cosh(dY);
+                    double peta_k = parton.mT*std::sinh(dY)/tau_p;
+                    mom_eta[k] = { ptau_k,
+                                   parton.outgoing_mom[0],
+                                   parton.outgoing_mom[1],
+                                   peta_k };
+                    for (int mu=0; mu<4; ++mu)
+                    for (int nu=mu; nu<4; ++nu)
+                        Tmunu_eta[k][mu][nu] = mom_eta[k][mu]*mom_eta[k][nu]/ptau_k;
+                }
+            }
+        }
+
         for (int ix=min_ix; ix<=max_ix; ++ix){
             double x = ix*dx - Lx*.5;
             for (int iy=min_iy; iy<=max_iy; ++iy){
@@ -828,24 +880,28 @@ void AMPTSmearer::fill_Tmunu(double sr,double seta){
                 for (int ieta=min_ieta; ieta<=max_ieta; ++ieta){
                     double eta = ieta*deta - Leta*.5;
                     Vec3 pos({x, y, eta});
+                    const std::array<double,4>& mom_d =
+                        eta_local ? mom_eta[ieta-(int)min_ieta] : mom;
+                    const Mat4x4& Tmunu_d =
+                        eta_local ? Tmunu_eta[ieta-(int)min_ieta] : parton_Tmunu;
                     double smearing_factor_spline = smearing_func_spline(pos0,pos)/K; //
                     double smearing_factor_gaussian  = norm*smearing_func(pos0,pos)/K;
-                    j0[ix][iy][ieta] += 1.*Q*smearing_factor_spline*mom[0]/(mom[0]);
-                    j1[ix][iy][ieta] += 1.*Q*smearing_factor_spline*mom[1]/(mom[0]);
-                    j2[ix][iy][ieta] += 1.*Q*smearing_factor_spline*mom[2]/(mom[0]);
-                    j3[ix][iy][ieta] += 1.*Q*smearing_factor_spline*mom[3]/(mom[0]);
+                    j0[ix][iy][ieta] += 1.*Q*smearing_factor_spline*mom_d[0]/(mom_d[0]);
+                    j1[ix][iy][ieta] += 1.*Q*smearing_factor_spline*mom_d[1]/(mom_d[0]);
+                    j2[ix][iy][ieta] += 1.*Q*smearing_factor_spline*mom_d[2]/(mom_d[0]);
+                    j3[ix][iy][ieta] += 1.*Q*smearing_factor_spline*mom_d[3]/(mom_d[0]);
                     rhob[ix][iy][ieta] += 1.*Q*smearing_factor_spline;
-                    j0e[ix][iy][ieta] += 1.*Qe*smearing_factor_spline*mom[0]/(mom[0]);
-                    j1e[ix][iy][ieta] += 1.*Qe*smearing_factor_spline*mom[1]/(mom[0]);
-                    j2e[ix][iy][ieta] += 1.*Qe*smearing_factor_spline*mom[2]/(mom[0]);
-                    j3e[ix][iy][ieta] += 1.*Qe*smearing_factor_spline*mom[3]/(mom[0]);
-                    j0s[ix][iy][ieta] += 1.*Qs*smearing_factor_spline*mom[0]/(mom[0]);
-                    j1s[ix][iy][ieta] += 1.*Qs*smearing_factor_spline*mom[1]/(mom[0]);
-                    j2s[ix][iy][ieta] += 1.*Qs*smearing_factor_spline*mom[2]/(mom[0]);
-                    j3s[ix][iy][ieta] += 1.*Qs*smearing_factor_spline*mom[3]/(mom[0]);
+                    j0e[ix][iy][ieta] += 1.*Qe*smearing_factor_spline*mom_d[0]/(mom_d[0]);
+                    j1e[ix][iy][ieta] += 1.*Qe*smearing_factor_spline*mom_d[1]/(mom_d[0]);
+                    j2e[ix][iy][ieta] += 1.*Qe*smearing_factor_spline*mom_d[2]/(mom_d[0]);
+                    j3e[ix][iy][ieta] += 1.*Qe*smearing_factor_spline*mom_d[3]/(mom_d[0]);
+                    j0s[ix][iy][ieta] += 1.*Qs*smearing_factor_spline*mom_d[0]/(mom_d[0]);
+                    j1s[ix][iy][ieta] += 1.*Qs*smearing_factor_spline*mom_d[1]/(mom_d[0]);
+                    j2s[ix][iy][ieta] += 1.*Qs*smearing_factor_spline*mom_d[2]/(mom_d[0]);
+                    j3s[ix][iy][ieta] += 1.*Qs*smearing_factor_spline*mom_d[3]/(mom_d[0]);
                     for(int mu=0; mu<4; ++mu)
                     for(int nu=mu; nu<4; ++nu)
-                        Tmunu[ix][iy][ieta][mu][nu] +=  K*parton_Tmunu[mu][nu]*smearing_factor_spline;
+                        Tmunu[ix][iy][ieta][mu][nu] +=  K*Tmunu_d[mu][nu]*smearing_factor_spline;
                 }
             }
         }

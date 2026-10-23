@@ -68,6 +68,7 @@ class AMPTGenesis
 
         
         double smearing_k;
+        double test_particles = 1.0;  // SMASH N_test: raw T^{mu nu} output is divided by it
         bool output_diffusion;
         bool output_raw_tmunu;
         double energy_density_cutoff;
@@ -75,6 +76,9 @@ class AMPTGenesis
                         double sigma_r; double sigma_eta; double tau0; double rxy; double reta;
         // back-propagate late-forming partons (formation tau > tau0) onto the tau0 surface
         bool backpropagate = false;
+        // see AMPTSmearer
+        std::string milne_momentum = "grid";
+        bool debug_root = false;
 
         void run_genesis();
 
@@ -235,7 +239,7 @@ void AMPTGenesis::write_vectors(Hydrodynamizer hydro, AMPTSmearer smearer){
 
                 //std::ios::fmtflags bckp_flags = fout.flags();
 
-                if (hydro.TmunuOut[ix][iy][ieta].eps < 0.1){
+                if (hydro.TmunuOut[ix][iy][ieta].eps < energy_density_cutoff){
                 final_energy_density.push_back(0.);
                 final_pressure.push_back(0./3.); //ideal eos
                 final_ut.push_back(1.);
@@ -292,7 +296,7 @@ void AMPTGenesis::write_vectors(Hydrodynamizer hydro, AMPTSmearer smearer){
                 final_pinn.push_back(hydro.TmunuOut[ix][iy][ieta].pietaeta);
                 final_Pi.push_back(-hydro.TmunuOut[ix][iy][ieta].Tr/3.);
                 
-                Nbar += smearer.rhob[ix][iy][ieta]*dx*dy*tau0*tau0*deta;
+                Nbar += smearer.rhob[ix][iy][ieta]*dx*dy*deta*sqrt_mg;   // sqrt(-g) = tau
                 //final_rhob.push_back(smearer.rhob[ix][iy][ieta]);
                 final_rhob.push_back(smearer.j0[ix][iy][ieta]*u0 - smearer.j1[ix][iy][ieta]*hydro.TmunuOut[ix][iy][ieta].u[0]- smearer.j2[ix][iy][ieta]*hydro.TmunuOut[ix][iy][ieta].u[1]-sqrt_mg*sqrt_mg*smearer.j3[ix][iy][ieta]*hydro.TmunuOut[ix][iy][ieta].u[2]);
                 final_q0.push_back(smearer.j0[ix][iy][ieta]-rhob_*u0);
@@ -348,7 +352,7 @@ void AMPTGenesis::output_to_file() {
 
     // --- initial-state eccentricities from the FULL energy-density grid ---
     //     Energy-density weighted, recentered, eps_n = |<r^n e^{i n phi}>| / <r^n>.
-    //     Uses EVERY cell, including epsilon <= energy_density_cutoff (no threshold).
+    //     Uses the cells above energy_density_cutoff (write_vectors zeroes the rest).
     {
         const int NMAX = 5;
         int ieta0 = (int)((0.0 - etamin) / deta + 0.5);   // grid index nearest eta_s = 0
@@ -413,7 +417,7 @@ void AMPTGenesis::output_to_file() {
                     double ux = final_ux[idx];
                     double uy = final_uy[idx];
                     double un = final_un[idx];
-                    double trace = -3.0 * final_Pi[idx];
+                    double trace = epsilon/3.0 + final_Pi[idx];   // CCAKE reads this column as P_eff = p + Pi
 
                     double pixx = final_pixx[idx];
                     double pixy = final_pixy[idx];
@@ -509,15 +513,16 @@ void AMPTGenesis::output_tmunu_to_file(AMPTSmearer& smearer) {
                 }
                 ++cells_above_energy_density_cutoff;
 
+                const double w = 1.0/test_particles;
                 buffer << std::fixed << std::setprecision(8)
                        << x << " " << y << " " << eta << " "
-                       << T[0][0] << " " << T[0][1] << " " << T[0][2] << " " << T[0][3] << " "
-                       << T[1][1] << " " << T[1][2] << " " << T[1][3] << " "
-                       << T[2][2] << " " << T[2][3] << " "
-                       << T[3][3] << " "
-                       << smearer.j0[ix][iy][ieta]  << " " << smearer.j1[ix][iy][ieta]  << " " << smearer.j2[ix][iy][ieta]  << " " << smearer.j3[ix][iy][ieta]  << " "
-                       << smearer.j0s[ix][iy][ieta] << " " << smearer.j1s[ix][iy][ieta] << " " << smearer.j2s[ix][iy][ieta] << " " << smearer.j3s[ix][iy][ieta] << " "
-                       << smearer.j0e[ix][iy][ieta] << " " << smearer.j1e[ix][iy][ieta] << " " << smearer.j2e[ix][iy][ieta] << " " << smearer.j3e[ix][iy][ieta]
+                       << w*T[0][0] << " " << w*T[0][1] << " " << w*T[0][2] << " " << w*T[0][3] << " "
+                       << w*T[1][1] << " " << w*T[1][2] << " " << w*T[1][3] << " "
+                       << w*T[2][2] << " " << w*T[2][3] << " "
+                       << w*T[3][3] << " "
+                       << w*smearer.j0[ix][iy][ieta]  << " " << w*smearer.j1[ix][iy][ieta]  << " " << w*smearer.j2[ix][iy][ieta]  << " " << w*smearer.j3[ix][iy][ieta]  << " "
+                       << w*smearer.j0s[ix][iy][ieta] << " " << w*smearer.j1s[ix][iy][ieta] << " " << w*smearer.j2s[ix][iy][ieta] << " " << w*smearer.j3s[ix][iy][ieta] << " "
+                       << w*smearer.j0e[ix][iy][ieta] << " " << w*smearer.j1e[ix][iy][ieta] << " " << w*smearer.j2e[ix][iy][ieta] << " " << w*smearer.j3e[ix][iy][ieta]
                        << "\n";
             }
         }
@@ -537,6 +542,7 @@ void AMPTGenesis::run_ecc_scan(const std::vector<double>& sigmas, const std::str
     std::cout << "[ecc_scan] AMPT input folder: " << input_folder_path << std::endl;
     AMPTSmearer smearer(input_folder_path, smearing_k, nx, ny, neta, Lx, Ly, Leta,
                         sigma_r, sigma_eta, tau0, rxy, reta, coordinate_system);
+    smearer.milne_momentum = milne_momentum;
     smearer.parse_history();
     smearer.propagate(tau0);          // sigma-independent: done ONCE
     std::cout << "[ecc_scan] free-streaming done; scanning " << sigmas.size() << " sigma values" << std::endl;
@@ -671,6 +677,7 @@ void AMPTGenesis::run_ecc_momentum(const std::string& ecc_out){
     std::cout << "[ecc_mom] " << input_folder_path << " (sigma_r=" << sigma_r << ")" << std::endl;
     AMPTSmearer smearer(input_folder_path, smearing_k, nx, ny, neta, Lx, Ly, Leta,
                         sigma_r, sigma_eta, tau0, rxy, reta, coordinate_system);
+    smearer.milne_momentum = milne_momentum;
     smearer.parse_history();
     smearer.propagate(tau0);
     smearer.fill_Tmunu(sigma_r, sigma_eta);
@@ -773,7 +780,7 @@ void AMPTGenesis::output_to_file_center(){
             for(int ieta=0;ieta<neta;++ieta){
                 double eta = ieta*deta - Leta*.5;
                 const int idx = (ny*neta)*ix + neta*iy + ieta;
-                if(eta = 0){
+                if(ieta == (int)(0.5*Leta/deta + 0.5)){   // eta_s = 0 plane
                 //std::ios::fmtflags bckp_flags = fout.flags();
                 
                 fout << x << " " << y << " " << eta << " "
@@ -782,7 +789,7 @@ void AMPTGenesis::output_to_file_center(){
                 << final_ux[idx] << " "
                 << final_uy[idx] << " "
                 << final_un[idx] << " "
-                << -3.*final_Pi[idx] << " "
+                << (final_energy_density[idx]/3.0 + final_Pi[idx]) << " "   // P_eff = p + Pi
                 << final_pitt[idx]<< " "
                 << final_pitx[idx] << " "
                 << final_pity[idx] << " "
@@ -876,6 +883,8 @@ void AMPTGenesis::run_genesis(){
     }
     std::cout << "[INFO]: Input parsed (" << input_format << ")" << std::endl << std::flush;
     smearer.backpropagate = backpropagate;
+    smearer.milne_momentum = milne_momentum;
+    smearer.write_debug_root = debug_root;
     smearer.propagate(tau0);
     std::cout << "[INFO]: Finished free-streaming step" << std::endl << std::flush;
     smearer.fill_Tmunu(sigma_r,sigma_eta);
@@ -899,7 +908,7 @@ void AMPTGenesis::run_genesis(){
                 Etot += T[0][0]*dx_*dy_*deta_;
         }
         std::cout << "Target total energy: " << smearer.net_p[0] << std::endl;
-        std::cout << "Actual total energy (from raw T^{mu nu}): " << Etot << std::endl;
+        std::cout << "Actual total energy (from raw T^{mu nu}): " << Etot << " (/K = " << Etot/smearing_k << ")" << std::endl;
         output_tmunu_to_file(smearer);
         std::cout << "[INFO]: Finished output" << std::endl << std::flush;
         return;
@@ -918,12 +927,12 @@ void AMPTGenesis::run_genesis(){
     double Target_E = smearer.net_p[0];
     double Actual_E = global_conservation_law(hydro);
     std::cout << "Target total energy: " << Target_E <<std::endl;
-    std::cout << "Actual total energy: " << Actual_E <<std::endl;
+    std::cout << "Actual total energy: " << Actual_E << " (/K = " << Actual_E/smearing_k << ")" << std::endl;
 
 
 
     write_vectors(hydro, smearer);
-    output_to_file();
+    //output_to_file();   // main() already calls it
     //EOS eos(14);
     //std::cout << eos.get_pressure(0.2,0.1) << std::endl;
     //output_to_file_center();
