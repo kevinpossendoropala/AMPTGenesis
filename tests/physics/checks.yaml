@@ -1,0 +1,56 @@
+# Physics checks of AMPT-Genesis (tests/physics/README.md). Every run is AMPT-Genesis on
+# the O+O event of tests/data/oo200_b2, on the grid below, with the settings listed here.
+
+# sigma / spacing is a whole number (3, and 2 for the capped grid), for which the
+# longitudinal kernel sums to exactly one on the grid; the transverse one does not.
+grid:
+  {nx: 61, ny: 61, neta: 81, Lx: 12, Ly: 12, Leta: 16, sigma_r: 0.6, sigma_eta: 0.6, K: 1.0, tau0: 0.4}
+grid_capped:
+  {nx: 31, ny: 31, neta: 41, Lx: 12, Ly: 12, Leta: 16, sigma_r: 0.8, sigma_eta: 0.8, K: 1.0, tau0: 0.4}
+
+checks:
+  energy:
+    kind: energy
+    about: >-
+      Energy on the grid (the tau0-surface integral of T^{tau mu}) against the energy of the
+      partons kept on the tau0 surface, as AMPT-Genesis prints both (6 digits). Without back-propagation
+      the partons formed after tau0 are dropped; with it every parton is kept. raw_tmunu
+      integrates the deposited tensor (also read again from the file), the standard output
+      the tensor rebuilt from the Landau decomposition.
+    runs:
+      raw: {output: {raw_tmunu: true}}
+      raw_backpropagate: {output: {raw_tmunu: true}, smearing: {backpropagate: true}}
+      landau: {}
+      landau_backpropagate: {smearing: {backpropagate: true}}
+      raw_legacy_momentum: {output: {raw_tmunu: true}, smearing: {milne_momentum: parton}}
+
+  charges:
+    kind: charges
+    about: >-
+      Net baryon number, electric charge and strangeness on the grid (the integrals of
+      j^tau) against those of the partons in AMPT's file, with back-propagation so that every
+      parton is kept. The net baryon number of the partons is shown beside Npart.
+    run: {output: {raw_tmunu: true}, smearing: {backpropagate: true}}
+
+  deposit_center:
+    kind: deposit_center
+    about: >-
+      The three settings of eta_deposit_center move where in eta the partons are deposited,
+      not what: the totals of energy and charges should not change, unless a deposit falls
+      outside the grid. The output file holds only the cells whose T^{tau tau} passes the
+      cutoff (1e-6 in raw_tmunu mode): with rapidity_charge, charge deposited where there is
+      almost no energy is left out of the file. The last run writes every cell.
+    runs:
+      eta_s: {output: {raw_tmunu: true}, smearing: {eta_deposit_center: eta_s}}
+      rapidity_charge: {output: {raw_tmunu: true}, smearing: {eta_deposit_center: rapidity_charge}}
+      rapidity: {output: {raw_tmunu: true}, smearing: {eta_deposit_center: rapidity}}
+      rapidity_charge_every_cell:
+        {output: {raw_tmunu: true, energy_density_cutoff: -1}, smearing: {eta_deposit_center: rapidity_charge}}
+
+  eccentricities:
+    kind: eccentricities
+    about: >-
+      The eccentricities eps_2..eps_5 that AMPT-Genesis writes in the header of its output,
+      integrated over eta and at midrapidity, against the same quantities recomputed from the
+      cells in the file (energy-density weighted, about the weighted centre).
+    run: {}

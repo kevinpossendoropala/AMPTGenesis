@@ -57,3 +57,10 @@ add_dependencies(AMPT-Genesis.exe
 target_link_libraries("AMPT-Genesis.exe" PUBLIC Boost::program_options
                        ${ROOT_LIBRARIES}
                        )
+
+# Tests (tests/README.md). Off by default: the default build is unchanged.
+option(AMPTGENESIS_TESTING "Build the tests in tests/" OFF)
+if(AMPTGENESIS_TESTING)
+    enable_testing()
+    add_subdirectory(tests)
+endif()

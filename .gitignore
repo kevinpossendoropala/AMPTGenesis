@@ -18,3 +18,13 @@
 !/src/*.cpp
 !/src/*.h
 !/src/*.hpp
+
+# tests, CI and tooling
+!/tests/
+!/.github/
+!/ci/
+!/.pre-commit-config.yaml
+!/pyproject.toml
+!/codecov.yml
+__pycache__/
+.ruff_cache/
