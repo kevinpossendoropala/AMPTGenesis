@@ -47,6 +47,7 @@ po::variables_map get_input_parameters(int ac, char* av[]){
         ("smearing.tau0,tau0", po::value<double>()->default_value(.4), "the time where we will intercept AMPT parton evolution and smear parton positions")
         ("smearing.backpropagate", po::value<bool>()->default_value(false), "if true, partons that form after tau0 are free-streamed BACKWARD onto the tau0 surface (energy-conserving, original behaviour); if false they are dropped")
         ("smearing.milne_momentum", po::value<std::string>()->default_value("grid"), "where p^tau, p^eta are evaluated (hyperbolic only): 'grid' (default; at each grid eta, energy-conserving) or 'parton' (legacy; at the parton eta_s)")
+        ("smearing.eta_deposit_center", po::value<std::string>()->default_value("eta_s"), "where the deposition kernel is CENTRED in eta; the width is always sigma_eta. 'eta_s' (default) = the parton's space-time rapidity; 'rapidity_charge' = the conserved-charge currents are centred at the parton rapidity Y while T^munu stays at eta_s; 'rapidity' = everything at Y (dynamical-initialisation prescription). Hyperbolic only.")
     ;
 
     po::options_description paths("Smearing parton parameters");
@@ -136,6 +137,7 @@ int main(int argc, char** argv){
   genesis_ptr->tau0 = vm["smearing.tau0"].as<double>();
   genesis_ptr->backpropagate = vm["smearing.backpropagate"].as<bool>();
   genesis_ptr->milne_momentum = vm["smearing.milne_momentum"].as<std::string>();
+  genesis_ptr->eta_deposit_center = vm["smearing.eta_deposit_center"].as<std::string>();
   genesis_ptr->smearing_k = vm["smearing.K"].as<double>();
   genesis_ptr->nx = vm["npoints.x"].as<int>(); 
   genesis_ptr->ny = vm["npoints.y"].as<int>(); 

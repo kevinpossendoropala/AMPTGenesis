@@ -1,2 +1,20 @@
-build
-src/build
+# Whitelist: ignore everything, then re-include source files only.
+# (Run outputs, build dirs, logs, plots, backups, .nfs* files etc. stay hidden.)
+# To track something new, add a "!" line below or use `git add -f <file>`.
+/*
+
+!/.gitignore
+!/CMakeLists.txt
+!/README.md
+!/*.cpp
+!/*.h
+!/*.hpp
+!/config_grid.cfg
+!/sample_dijets.conf
+
+!/src/
+/src/*
+!/src/CMakeLists.txt
+!/src/*.cpp
+!/src/*.h
+!/src/*.hpp

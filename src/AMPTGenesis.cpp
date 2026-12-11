@@ -78,6 +78,8 @@ class AMPTGenesis
         bool backpropagate = false;
         // see AMPTSmearer
         std::string milne_momentum = "grid";
+        // see AMPTSmearer::eta_deposit_center
+        std::string eta_deposit_center = "eta_s";
         bool debug_root = false;
 
         void run_genesis();
@@ -543,6 +545,7 @@ void AMPTGenesis::run_ecc_scan(const std::vector<double>& sigmas, const std::str
     AMPTSmearer smearer(input_folder_path, smearing_k, nx, ny, neta, Lx, Ly, Leta,
                         sigma_r, sigma_eta, tau0, rxy, reta, coordinate_system);
     smearer.milne_momentum = milne_momentum;
+    smearer.eta_deposit_center = eta_deposit_center;
     smearer.parse_history();
     smearer.propagate(tau0);          // sigma-independent: done ONCE
     std::cout << "[ecc_scan] free-streaming done; scanning " << sigmas.size() << " sigma values" << std::endl;
@@ -678,6 +681,7 @@ void AMPTGenesis::run_ecc_momentum(const std::string& ecc_out){
     AMPTSmearer smearer(input_folder_path, smearing_k, nx, ny, neta, Lx, Ly, Leta,
                         sigma_r, sigma_eta, tau0, rxy, reta, coordinate_system);
     smearer.milne_momentum = milne_momentum;
+    smearer.eta_deposit_center = eta_deposit_center;
     smearer.parse_history();
     smearer.propagate(tau0);
     smearer.fill_Tmunu(sigma_r, sigma_eta);
@@ -884,6 +888,7 @@ void AMPTGenesis::run_genesis(){
     std::cout << "[INFO]: Input parsed (" << input_format << ")" << std::endl << std::flush;
     smearer.backpropagate = backpropagate;
     smearer.milne_momentum = milne_momentum;
+    smearer.eta_deposit_center = eta_deposit_center;
     smearer.write_debug_root = debug_root;
     smearer.propagate(tau0);
     std::cout << "[INFO]: Finished free-streaming step" << std::endl << std::flush;

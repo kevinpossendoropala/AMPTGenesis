@@ -87,6 +87,13 @@ public:
     bool backpropagate = false;
     // Milne p^tau, p^eta taken at each grid eta ("grid", default) or at the parton eta_s ("parton", legacy)
     std::string milne_momentum = "grid";
+    // WHERE the deposition kernel is CENTRED in eta (the width is always sigma_eta). At low sqrt(s)
+    // partons form late near z=0, so tau0 - tau_f is too short for free-streaming to carry eta_s out
+    // to the parton's rapidity Y. Hyperbolic coordinates only; ignored in cartesian.
+    //   "eta_s"           : at the parton's eta_s (default, original behaviour)
+    //   "rapidity_charge" : the B/S/Q currents at Y, T^munu stays at eta_s
+    //   "rapidity"        : everything at Y (dynamical-initialisation prescription)
+    std::string eta_deposit_center = "eta_s";
     bool write_debug_root = false;
     ~AMPTSmearer();
 
@@ -836,16 +843,27 @@ void AMPTSmearer::fill_Tmunu(double sr,double seta){
         } else if (coordinates == "cartesian"){
             eta0 = parton.x[2];
         }
-        Vec3 pos0({x0,y0,eta0});
+        // Deposition CENTRE in eta. The width is sigma_eta in every case; only the centre can move.
+        const bool center_hyper = (coordinates == "hyperbolic");
+        const bool center_q_at_Y = center_hyper && (eta_deposit_center == "rapidity_charge"
+                                                 || eta_deposit_center == "rapidity");
+        const bool center_e_at_Y = center_hyper && (eta_deposit_center == "rapidity");
+        const double eta0_e = center_e_at_Y ? parton.Y : eta0;
+        const double eta0_q = center_q_at_Y ? parton.Y : eta0;
+        Vec3 pos0({x0,y0,eta0_e});
+        Vec3 pos0_q({x0,y0,eta0_q});
+        // the eta range must cover both centres when T^munu and the charges are split
+        const double eta_lo = std::min(eta0_e, eta0_q);
+        const double eta_hi = std::max(eta0_e, eta0_q);
 
         //Constraint search for a cube in a range 8*sigma_r and 8*sigma_eta
         double min_ix = std::max<double>(floor( (x0-rxy*2.*_sigma_r+Lx/2)/dx ), .0);
         double min_iy = std::max<double>(floor( (y0-rxy*2.*_sigma_r+Ly/2)/dy ), .0);
-        double min_ieta = std::max<double>(floor( (eta0-reta*2.*_sigma_eta+Leta/2)/deta ), .0);
+        double min_ieta = std::max<double>(floor( (eta_lo-reta*2.*_sigma_eta+Leta/2)/deta ), .0);
 
         double max_ix = std::min<double>(ceil( (x0+rxy*2.*_sigma_r+Lx/2)/dx ), nx-1);
         double max_iy = std::min<double>(ceil( (y0+rxy*2.*_sigma_r+Ly/2)/dy ), ny-1);
-        double max_ieta = std::min<double>(ceil( (eta0+reta*2.*_sigma_eta+Leta/2)/deta), neta-1);
+        double max_ieta = std::min<double>(ceil( (eta_hi+reta*2.*_sigma_eta+Leta/2)/deta), neta-1);
 
         // milne_momentum == "grid": p^tau = mT cosh(Y-eta), p^eta = mT sinh(Y-eta)/tau at each grid eta
         const bool eta_local = (milne_momentum == "grid") && (coordinates == "hyperbolic");
@@ -886,19 +904,22 @@ void AMPTSmearer::fill_Tmunu(double sr,double seta){
                         eta_local ? Tmunu_eta[ieta-(int)min_ieta] : parton_Tmunu;
                     double smearing_factor_spline = smearing_func_spline(pos0,pos)/K; //
                     double smearing_factor_gaussian  = norm*smearing_func(pos0,pos)/K;
-                    j0[ix][iy][ieta] += 1.*Q*smearing_factor_spline*mom_d[0]/(mom_d[0]);
-                    j1[ix][iy][ieta] += 1.*Q*smearing_factor_spline*mom_d[1]/(mom_d[0]);
-                    j2[ix][iy][ieta] += 1.*Q*smearing_factor_spline*mom_d[2]/(mom_d[0]);
-                    j3[ix][iy][ieta] += 1.*Q*smearing_factor_spline*mom_d[3]/(mom_d[0]);
-                    rhob[ix][iy][ieta] += 1.*Q*smearing_factor_spline;
-                    j0e[ix][iy][ieta] += 1.*Qe*smearing_factor_spline*mom_d[0]/(mom_d[0]);
-                    j1e[ix][iy][ieta] += 1.*Qe*smearing_factor_spline*mom_d[1]/(mom_d[0]);
-                    j2e[ix][iy][ieta] += 1.*Qe*smearing_factor_spline*mom_d[2]/(mom_d[0]);
-                    j3e[ix][iy][ieta] += 1.*Qe*smearing_factor_spline*mom_d[3]/(mom_d[0]);
-                    j0s[ix][iy][ieta] += 1.*Qs*smearing_factor_spline*mom_d[0]/(mom_d[0]);
-                    j1s[ix][iy][ieta] += 1.*Qs*smearing_factor_spline*mom_d[1]/(mom_d[0]);
-                    j2s[ix][iy][ieta] += 1.*Qs*smearing_factor_spline*mom_d[2]/(mom_d[0]);
-                    j3s[ix][iy][ieta] += 1.*Qs*smearing_factor_spline*mom_d[3]/(mom_d[0]);
+                    // the conserved charges use their own centre when eta_deposit_center moves it
+                    const double charge_factor = center_q_at_Y ? smearing_func_spline(pos0_q,pos)/K
+                                                               : smearing_factor_spline;
+                    j0[ix][iy][ieta] += 1.*Q*charge_factor*mom_d[0]/(mom_d[0]);
+                    j1[ix][iy][ieta] += 1.*Q*charge_factor*mom_d[1]/(mom_d[0]);
+                    j2[ix][iy][ieta] += 1.*Q*charge_factor*mom_d[2]/(mom_d[0]);
+                    j3[ix][iy][ieta] += 1.*Q*charge_factor*mom_d[3]/(mom_d[0]);
+                    rhob[ix][iy][ieta] += 1.*Q*charge_factor;
+                    j0e[ix][iy][ieta] += 1.*Qe*charge_factor*mom_d[0]/(mom_d[0]);
+                    j1e[ix][iy][ieta] += 1.*Qe*charge_factor*mom_d[1]/(mom_d[0]);
+                    j2e[ix][iy][ieta] += 1.*Qe*charge_factor*mom_d[2]/(mom_d[0]);
+                    j3e[ix][iy][ieta] += 1.*Qe*charge_factor*mom_d[3]/(mom_d[0]);
+                    j0s[ix][iy][ieta] += 1.*Qs*charge_factor*mom_d[0]/(mom_d[0]);
+                    j1s[ix][iy][ieta] += 1.*Qs*charge_factor*mom_d[1]/(mom_d[0]);
+                    j2s[ix][iy][ieta] += 1.*Qs*charge_factor*mom_d[2]/(mom_d[0]);
+                    j3s[ix][iy][ieta] += 1.*Qs*charge_factor*mom_d[3]/(mom_d[0]);
                     for(int mu=0; mu<4; ++mu)
                     for(int nu=mu; nu<4; ++nu)
                         Tmunu[ix][iy][ieta][mu][nu] +=  K*Tmunu_d[mu][nu]*smearing_factor_spline;
