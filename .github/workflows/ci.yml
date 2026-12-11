@@ -1,0 +1,142 @@
+# Builds AMPT-Genesis and its tests with GCC and Clang, against the official ROOT binary
+# for Ubuntu 24.04 (ci/install-root.sh), and runs the tests.
+#
+# The job named "CI result" is the one to require in the branch rules: it is green only
+# when every job it depends on is green. See tests/README.md.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request replaces the run that was still going.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build-test:
+    name: build-test (${{ matrix.compiler }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - compiler: gcc-13
+            cxx: g++-13
+            packages: g++-13
+          - compiler: clang-18
+            cxx: clang++-18
+            packages: clang-18
+    env:
+      CXX: ${{ matrix.cxx }}
+      COMPILER: ${{ matrix.compiler }}
+      PACKAGES: ${{ matrix.packages }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2  # the base commit is needed to see which lines a pull request changed
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          # shellcheck disable=SC2086
+          sudo apt-get install -y --no-install-recommends libboost-dev libboost-program-options-dev \
+            libgtest-dev ninja-build python3-numpy python3-pytest python3-yaml $PACKAGES
+
+      - name: Install ROOT
+        run: ci/install-root.sh
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DAMPTGENESIS_TESTING=ON
+
+      - name: Build
+        id: build
+        run: cmake --build build 2>&1 | tee build.log
+
+      # Tests labelled "quarantine" (the KnownIssue suite) document problems that were
+      # reported and are not fixed yet; they run in their own step below.
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -j "$(nproc)" -LE quarantine --output-junit junit.xml
+
+      # Expected to fail; shown in the summary, never blocking. A test here that starts to
+      # pass is flagged there, so it can move back into the main suite.
+      - name: Known issues (not blocking)
+        if: always() && steps.build.outcome == 'success'
+        continue-on-error: true
+        run: ctest --test-dir build -j "$(nproc)" -L quarantine --output-junit junit-known.xml
+
+      - name: Summary
+        if: always()
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          annotate=()
+          if [ "$EVENT" = "pull_request" ]; then annotate=(--annotate-diff "HEAD^1"); fi
+          python3 ci/summarize.py --title "$COMPILER" \
+            --build-log build.log --build-dir build \
+            --junit "build/junit.xml=tests" \
+            --known-issues build/junit-known.xml \
+            --output "$GITHUB_STEP_SUMMARY" "${annotate[@]}"
+
+      - name: Keep logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-${{ matrix.compiler }}
+          retention-days: 14
+          if-no-files-found: ignore
+          path: |
+            build.log
+            build/junit*.xml
+            build/Testing/Temporary/LastTest.log
+
+  lint:
+    name: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the tools
+        run: |
+          pipx install pre-commit==4.7.0
+          pipx install ruff==0.17.6
+
+      # The hooks of .pre-commit-config.yaml. They only look at the test and CI files.
+      - name: Hooks
+        run: pre-commit run --all-files --show-diff-on-failure
+
+      - name: Workflow files
+        run: ci/actionlint.sh
+
+  # The single check to require. It also fails when a job above was cancelled
+  # or could not start, which a list of individual checks would not notice.
+  result:
+    name: CI result
+    if: always()
+    needs: [build-test, lint]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: All required jobs passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results of the required jobs: $RESULTS"
+          for result in $RESULTS; do
+            if [ "$result" != "success" ]; then
+              echo "::error::a required job ended with '$result'"
+              exit 1
+            fi
+          done

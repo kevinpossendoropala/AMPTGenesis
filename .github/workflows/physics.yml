@@ -1,0 +1,73 @@
+# Physics checks: AMPT-Genesis on the O+O event of tests/data/oo200_b2, compared with the
+# partons in AMPT's files and with its own output read again (tests/physics/README.md).
+# Nightly, by hand, and on pull requests that change the code. Not part of "CI result": a
+# check fails only on a failed run, a missing or malformed output, or a quantity outside a
+# tolerance of tests/physics/tolerances.yaml (empty for now).
+#
+# Schedules run only on the default branch.
+name: Physics checks
+
+on:
+  schedule:
+    - cron: "40 6 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "src/**"
+      - "CMakeLists.txt"
+      - "tests/data/**"
+      - "tests/physics/**"
+      - "ci/install-root.sh"
+      - ".github/workflows/physics.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: physics-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  physics:
+    name: physics checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CXX: g++-13
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libboost-dev libboost-program-options-dev \
+            ninja-build g++-13 python3-numpy python3-yaml
+
+      - name: Install ROOT
+        run: ci/install-root.sh
+
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+
+      - name: Run and compare
+        run: |
+          python3 tests/physics/run_check.py --exe build/AMPT-Genesis.exe --work runs --all \
+            --report "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: physics-results
+          retention-days: 14
+          if-no-files-found: ignore
+          path: |
+            runs/*/result.json
+            runs/*/*/genesis.cfg
+            runs/*/*/genesis.log
